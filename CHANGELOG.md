@@ -1,3 +1,7 @@
+## 1.5.1
+
+- Maintenance release.
+
 # Changelog
 
 All notable changes to this project will be documented in this file.
