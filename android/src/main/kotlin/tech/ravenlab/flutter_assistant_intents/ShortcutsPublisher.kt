@@ -53,6 +53,42 @@ internal object ShortcutsPublisher {
         ShortcutManagerCompat.reportShortcutUsed(context, id)
     }
 
+    /**
+     * Reports every plugin shortcut (dynamic or pinned) bound to the custom
+     * [action] as used. Returns whether at least one shortcut matched.
+     */
+    fun reportActionUsed(context: Context, action: String): Boolean {
+        val extra = FlutterAssistantIntentsPlugin.CUSTOM_ACTION_PREFIX + action
+        val ids = ShortcutManagerCompat.getShortcuts(
+            context,
+            ShortcutManagerCompat.FLAG_MATCH_DYNAMIC or ShortcutManagerCompat.FLAG_MATCH_PINNED,
+        )
+            .filter { shortcut ->
+                shortcut.intents.any {
+                    it.getStringExtra(FlutterAssistantIntentsPlugin.EXTRA_ACTION) == extra
+                }
+            }
+            .map { it.id }
+            .distinct()
+        ids.forEach { ShortcutManagerCompat.reportShortcutUsed(context, it) }
+        return ids.isNotEmpty()
+    }
+
+    /** Whether the default launcher accepts pin requests. */
+    fun isPinSupported(context: Context): Boolean =
+        ShortcutManagerCompat.isRequestPinShortcutSupported(context)
+
+    /**
+     * Asks the launcher to pin the custom shortcut described by [entry]
+     * (the Dart `AndroidCustomShortcut.toMap()` format). Returns false when
+     * pinning is unsupported or the entry lacks an id or action.
+     */
+    fun requestPin(context: Context, entry: Map<*, *>?): Boolean {
+        if (!isPinSupported(context)) return false
+        val shortcut = buildCustomShortcut(context, entry, RANK_CUSTOM_BASE) ?: return false
+        return ShortcutManagerCompat.requestPinShortcut(context, shortcut, null)
+    }
+
     private fun publishTaskShortcuts(context: Context, labels: Map<*, *>?): List<String> {
         val addShortcut = buildShortcut(
             context = context,
@@ -80,25 +116,30 @@ internal object ShortcutsPublisher {
     private fun publishCustomShortcuts(context: Context, customShortcuts: List<*>?): List<String> {
         val publishedIds = mutableListOf<String>()
         customShortcuts.orEmpty().forEachIndexed { index, raw ->
-            val entry = raw as? Map<*, *> ?: return@forEachIndexed
-            val id = entry.string("id") ?: return@forEachIndexed
-            val action = entry.string("action") ?: return@forEachIndexed
-            val shortcut = buildShortcut(
-                context = context,
-                id = id,
-                action = FlutterAssistantIntentsPlugin.CUSTOM_ACTION_PREFIX + action,
-                label = entry.string("shortLabel") ?: action,
-                longLabel = entry.string("longLabel")
-                    ?: entry.string("shortLabel")
-                    ?: action,
-                iconRes = resolveHostIcon(context, entry.string("icon"))
-                    ?: R.drawable.flutter_assistant_intents_action,
-                rank = RANK_CUSTOM_BASE + index,
-            )
+            val shortcut = buildCustomShortcut(context, raw as? Map<*, *>, RANK_CUSTOM_BASE + index)
+                ?: return@forEachIndexed
             ShortcutManagerCompat.pushDynamicShortcut(context, shortcut)
-            publishedIds += id
+            publishedIds += shortcut.id
         }
         return publishedIds
+    }
+
+    /** Builds a custom shortcut from its Dart map; null without an id or action. */
+    private fun buildCustomShortcut(context: Context, entry: Map<*, *>?, rank: Int): ShortcutInfoCompat? {
+        val id = entry.string("id") ?: return null
+        val action = entry.string("action") ?: return null
+        return buildShortcut(
+            context = context,
+            id = id,
+            action = FlutterAssistantIntentsPlugin.CUSTOM_ACTION_PREFIX + action,
+            label = entry.string("shortLabel") ?: action,
+            longLabel = entry.string("longLabel")
+                ?: entry.string("shortLabel")
+                ?: action,
+            iconRes = resolveHostIcon(context, entry.string("icon"))
+                ?: R.drawable.flutter_assistant_intents_action,
+            rank = rank,
+        )
     }
 
     /**

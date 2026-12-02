@@ -191,10 +191,47 @@ class _TaskListPageState extends State<TaskListPage> {
     unawaited(AssistantIntents.instance.donateAddTask(title: title));
   }
 
+  void _clearCompletedFromUi() {
+    setState(() => _tasks.removeWhere((t) => t.isCompleted));
+    // Same action as the "Clean up" intent and shortcut, done in the app:
+    // donates ClearCompletedIntent on iOS, reports the shortcut on Android.
+    unawaited(AssistantIntents.instance.donateAction(clearCompletedAction));
+  }
+
+  Future<void> _pinCleanUpShortcut() async {
+    final messenger = ScaffoldMessenger.of(context);
+    final cleanUp = generatedAndroidShortcuts.customShortcuts.first;
+    final accepted =
+        await AssistantIntents.instance.requestPinAndroidShortcut(cleanUp);
+    messenger.showSnackBar(
+      SnackBar(
+        content: Text(
+          accepted
+              ? 'Confirm the pin in the launcher dialog.'
+              : 'This launcher cannot pin shortcuts.',
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: AppBar(title: const Text('Assistant Intents Example')),
+      appBar: AppBar(
+        title: const Text('Assistant Intents Example'),
+        actions: [
+          IconButton(
+            onPressed: _clearCompletedFromUi,
+            tooltip: 'Clear completed',
+            icon: const Icon(Icons.cleaning_services),
+          ),
+          IconButton(
+            onPressed: _pinCleanUpShortcut,
+            tooltip: 'Pin "Clean up" to the home screen',
+            icon: const Icon(Icons.push_pin),
+          ),
+        ],
+      ),
       body: ListView(
         children: [
           for (final task in _tasks)

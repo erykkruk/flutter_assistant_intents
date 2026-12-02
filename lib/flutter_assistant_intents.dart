@@ -6,7 +6,8 @@
 /// See [AssistantIntents] for the entry point.
 library;
 
-export 'src/assistant_intents.dart' show AssistantIntents;
+export 'src/assistant_intents.dart'
+    show AssistantIntents, AssistantIntentsActions;
 export 'src/exceptions.dart'
     show
         AssistantIntentsException,

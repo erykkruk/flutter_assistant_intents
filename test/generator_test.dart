@@ -115,6 +115,84 @@ actions:
       expect(swift, isNot(contains('AddTaskHostIntent')));
     });
 
+    test('custom intents pass themselves as the confirming intent', () {
+      final swift = generateSwift(GeneratorConfig.fromYamlString(_config));
+
+      expect(
+        swift,
+        contains('struct OrderCoffeeIntent: AppIntent, AppIntentConfirming {'),
+      );
+      expect(
+        swift,
+        contains('performAction(id: "order_coffee", '
+            'parameters: parameters, confirming: self)'),
+      );
+      expect(
+        swift,
+        contains('performAction(id: "clear_completed", confirming: self)'),
+      );
+    });
+
+    test('registers a donation per custom intent under the fixed objc name',
+        () {
+      final swift = generateSwift(GeneratorConfig.fromYamlString(_config));
+
+      expect(
+        swift,
+        contains('@objc(FlutterAssistantIntentsGeneratedDonations)\n'
+            'final class GeneratedAssistantDonations: NSObject, '
+            'AssistantGeneratedDonations {'),
+      );
+      expect(swift, contains('import Foundation\n'));
+      expect(
+        swift,
+        contains('registerDonation(forAction: "order_coffee") '
+            '{ parameters in\n'
+            '            var intent = OrderCoffeeIntent()\n'
+            '            intent.size = parameters["size"] as? String\n'
+            '            guard let shots = parameters["shots"] as? Int else {\n'
+            '                throw AssistantActionDonationError'
+            '.missingParameter("shots")\n'
+            '            }\n'
+            '            intent.shots = shots\n'
+            '            _ = try await IntentDonationManager.shared'
+            '.donate(intent: intent)\n'),
+      );
+      expect(
+        swift,
+        contains('registerDonation(forAction: "clear_completed") { _ in\n'
+            '            let intent = ClearCompletedIntent()\n'),
+      );
+      expect(swift, endsWith('    }\n}\n'));
+    });
+
+    test('emits no donations class without custom actions', () {
+      final swift = generateSwift(
+        GeneratorConfig.fromYamlString('task_preset: wrappers'),
+      );
+
+      expect(swift, isNot(contains('GeneratedAssistantDonations')));
+      expect(swift, isNot(contains('registerDonation')));
+    });
+
+    test('separates the donations class by exactly one blank line', () {
+      final withShortcuts =
+          generateSwift(GeneratorConfig.fromYamlString(_config));
+      final withoutShortcuts = generateSwift(
+        GeneratorConfig.fromYamlString(
+          'task_preset: none\nactions:\n  - id: ping\n',
+        ),
+      );
+
+      for (final swift in [withShortcuts, withoutShortcuts]) {
+        expect(
+          swift,
+          contains('}\n\n/// Lets `AssistantIntents.instance.donateAction`'),
+        );
+        expect(swift, isNot(contains('\n\n\n')));
+      }
+    });
+
     test('wrappers mode emits the task-preset intents instead', () {
       final swift = generateSwift(
         GeneratorConfig.fromYamlString('task_preset: wrappers'),
@@ -124,6 +202,25 @@ actions:
       expect(swift, contains('struct CompleteTaskHostIntent: AppIntent'));
       expect(swift, contains('struct QueryTasksHostIntent: AppIntent'));
       expect(swift, contains('performAddTask'));
+      expect(
+        swift,
+        contains('struct AddTaskHostIntent: AppIntent, AppIntentConfirming'),
+      );
+      expect(
+        swift,
+        contains(
+          'struct CompleteTaskHostIntent: AppIntent, AppIntentConfirming',
+        ),
+      );
+      expect(
+        swift,
+        contains('notes: notes, confirming: self'),
+      );
+      expect(swift, contains('title: taskTitle, confirming: self'));
+      expect(
+        swift,
+        isNot(contains('QueryTasksHostIntent: AppIntent, AppIntentConfirming')),
+      );
       expect(swift, isNot(contains('GeneratedAppIntentsPackage')));
       expect(swift, contains(r'"Add a task in \(.applicationName)"'));
     });
