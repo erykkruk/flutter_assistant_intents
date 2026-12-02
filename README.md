@@ -59,9 +59,10 @@ device.
 | Shortcuts app / automations | ✅ | — |
 | Siri phrase suggestions (`AppShortcutsProvider`) | ✅ | — |
 | Confirmation prompts before a handler commits | ✅ iOS 26+ (`requestChoice`) | ❌ |
-| Donations: learn from in-app actions ([Donations](#donations)) | ✅ `IntentDonationManager` (task preset) | ✅ `reportShortcutUsed` |
-| Launcher shortcuts (launch into the app) | — | ✅ `ShortcutManagerCompat.pushDynamicShortcut` |
-| AppFunctions (assistant-invokable in-app functions) | — | 🚧 planned — `androidx.appfunctions` is **alpha**; a clearly marked stub (`appfunctions/AppFunctionsIntegration.kt`) documents the wiring and its host-app KSP requirement |
+| Donations: learn from in-app actions ([Donations](#donations)) | ✅ `IntentDonationManager` (task preset and custom actions) | ✅ `reportShortcutUsed` |
+| Launcher shortcuts (launch into the app) | - | ✅ `ShortcutManagerCompat.pushDynamicShortcut` |
+| Pinned home screen shortcuts ([Pinned shortcuts](#pinned-shortcuts-android)) | - | ✅ `ShortcutManagerCompat.requestPinShortcut` |
+| AppFunctions (assistant-invokable in-app functions) | - | 🚧 planned: `androidx.appfunctions` reached 1.0.0 in November 2026 but needs the KSP compiler in the host app; the stub (`appfunctions/AppFunctionsIntegration.kt`) documents the wiring |
 
 ¹ Works even from a **cold start** (app process not running) once the
 one-line headless-engine callback is configured — see
@@ -303,6 +304,12 @@ await AssistantIntents.instance.donateQueryTasks(filter: TaskQueryFilter.today);
 
 // Android: a custom shortcut's action happened in-app
 await AssistantIntents.instance.reportAndroidShortcutUsed('coffee');
+
+// Generic action layer: the user ordered a coffee from your own UI
+await AssistantIntents.instance.donateAction(
+  'order_coffee',
+  parameters: {'size': 'large'},
+);
 ```
 
 | Call | iOS | Android |
@@ -311,12 +318,32 @@ await AssistantIntents.instance.reportAndroidShortcutUsed('coffee');
 | `donateCompleteTask` | donates `CompleteTaskIntent` | no-op (no matching shortcut) |
 | `donateQueryTasks` | donates `QueryTasksIntent` with the filter | reports "Today" used (`today` filter only) |
 | `reportAndroidShortcutUsed(id)` | no-op | reports that shortcut used |
+| `donateAction(action, parameters:)` | donates the custom intent bound to `action` | reports every plugin shortcut bound to `action` used |
 
 On iOS, donations feed Siri Suggestions, Spotlight and the Lock Screen; on
 Android, launcher ranking and shortcut predictions (and Google surfaces when
-the host adds `androidx.core:core-google-shortcuts`). Custom iOS intents
-declared in your Runner donate from Swift:
-`try await IntentDonationManager.shared.donate(intent: MyIntent())`.
+the host adds `androidx.core:core-google-shortcuts`).
+
+### Donating custom actions
+
+`donateAction` resolves to `true` when something was donated or reported,
+and to `false` when nothing is bound to the action (or the platform has no
+implementation). Intents generated from `assistant_intents.yaml` are bound
+automatically, with `parameters` filled into their `@Parameter`s. A
+hand-written intent in your Runner binds itself once at startup, e.g. in
+`AppDelegate.application(_:didFinishLaunchingWithOptions:)`:
+
+```swift
+AssistantIntentBridge.shared.registerDonation(forAction: "order_coffee") { parameters in
+    var intent = OrderCoffeeIntent()
+    intent.size = parameters["size"] as? String
+    _ = try await IntentDonationManager.shared.donate(intent: intent)
+}
+```
+
+A closure registered this way wins over the generated one for the same
+action. A generated intent with a required (`optional: false`) parameter
+throws `PlatformShortcutException` when `parameters` lacks it.
 
 Blank titles or ids throw `ArgumentError`; a failing native donation throws
 `PlatformShortcutException`. Donations are best-effort, so a fire-and-forget
@@ -358,7 +385,9 @@ actions:
 The generator writes:
 
 - **`ios/Runner/AssistantIntents.g.swift`** — one `AppIntent` per action
-  (typed `@Parameter`s calling your Dart `onAction`), an
+  (typed `@Parameter`s calling your Dart `onAction`, with
+  [confirmation prompts](#confirmation-prompts-ios-26) and
+  [`donateAction`](#donating-custom-actions) support built in), an
   `AppShortcutsProvider` with your Siri phrases, and the task-preset intents
   (`wrappers`) or the `AppIntentsPackage` re-export (`package`). The file is
   **registered in `project.pbxproj` automatically** (idempotent; Xcode
@@ -518,6 +547,36 @@ If your `MainActivity` overrides `onNewIntent`, keep calling
 `super.onNewIntent(intent)` so plugin listeners receive it (the default
 `FlutterActivity` already does).
 
+## Pinned shortcuts (Android)
+
+Let the user put a custom shortcut on the home screen, e.g. from a "Pin to
+home screen" button:
+
+```dart
+const coffee = AndroidCustomShortcut(
+  id: 'coffee',
+  action: 'order_coffee',
+  shortLabel: 'Coffee',
+);
+if (await AssistantIntents.instance.canRequestPinAndroidShortcut()) {
+  final accepted =
+      await AssistantIntents.instance.requestPinAndroidShortcut(coffee);
+  // accepted: the launcher shows its confirmation dialog.
+}
+```
+
+Tapping the pinned shortcut runs `onAction` with its `action`, like the
+dynamic shortcut. Use the same `id` as in `customShortcuts` to keep both in
+sync: `updateShortcuts()` updates the pinned copy's labels, and dropping it
+from the config does not unpin it (only the user can).
+
+Both calls resolve to `false` on iOS and wherever the launcher cannot pin.
+Below Android 8.0 pinning goes through the legacy install broadcast, which
+also needs `<uses-permission
+android:name="com.android.launcher.permission.INSTALL_SHORTCUT" />` in the
+app manifest. Blank ids or actions, and ids with the reserved
+`flutter_assistant_intents.` prefix, throw `ArgumentError`.
+
 ## API surface
 
 | Symbol | Purpose |
@@ -527,6 +586,8 @@ If your `MainActivity` overrides `onNewIntent`, keep calling
 | `updateShortcuts({AndroidShortcutsConfig})` | Refresh platform shortcut donations (no-op-safe everywhere) |
 | `donateAddTask` / `donateCompleteTask` / `donateQueryTasks` | Teach the system an action the user did in-app ([Donations](#donations)) |
 | `reportAndroidShortcutUsed(id)` | Android shortcut usage signal (iOS no-op) |
+| `donateAction(action, parameters:)` | Donation for a custom action ([Donating custom actions](#donating-custom-actions)) |
+| `canRequestPinAndroidShortcut()` / `requestPinAndroidShortcut(shortcut)` | Pin a custom shortcut to the Android home screen ([Pinned shortcuts](#pinned-shortcuts-android)) |
 | `AddTaskRequest` | `title`, `dueDate?`, `notes?` |
 | `CompleteTaskRequest` | `title` (resolve fuzzily in your app) |
 | `QueryTasksRequest` | `filter` (`TaskQueryFilter.today` / `.all`) |

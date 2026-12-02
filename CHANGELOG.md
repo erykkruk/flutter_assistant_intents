@@ -5,6 +5,47 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.6.0] - 2026-12-02
+
+### Added
+
+- **`donateAction(action, parameters:)`: donations for the generic action
+  layer.** The task preset could already teach the system what the user did
+  in the app; custom actions could not. On iOS it donates the custom
+  `AppIntent` bound to the action through `IntentDonationManager` (Siri
+  Suggestions, Spotlight, Lock Screen). Intents generated from
+  `assistant_intents.yaml` register themselves; hand-written intents register
+  once from Swift with `AssistantIntentBridge.shared.registerDonation(forAction:)`.
+  On Android it reports every plugin shortcut (dynamic or pinned) bound to the
+  action as used, for launcher ranking and predictions. Resolves to whether
+  anything was donated, false when nothing is bound to the action.
+- **Pinned Android shortcuts.** `requestPinAndroidShortcut(shortcut)` asks the
+  launcher to pin an `AndroidCustomShortcut` to the home screen
+  (`ShortcutManagerCompat.requestPinShortcut`); tapping it runs `onAction` like
+  the dynamic shortcut. `canRequestPinAndroidShortcut()` tells whether the
+  launcher supports it. Both resolve to false on iOS and on launchers without
+  pin support, so no OS version check is needed in the app.
+- The new Dart calls live in the `AssistantIntentsActions` extension on
+  `AssistantIntents`, so classes implementing `AssistantIntents` (test fakes)
+  keep compiling.
+
+### Fixed
+
+- **Generated intents never showed confirmation prompts.** The custom intents
+  and the `task_preset: wrappers` Add/Complete intents written by the
+  generator did not pass themselves to the bridge, so a handler answering
+  `needsConfirmation` always got the fallback message, even on iOS 26. They now
+  adopt `AppIntentConfirming` and pass `confirming: self`, like the built-in
+  intents. Re-run `dart run flutter_assistant_intents:generate` to pick it up.
+  Below iOS 26 nothing changes: the fallback message is still spoken.
+
+### Changed
+
+- The generated Swift file also imports `Foundation` and contains a
+  `GeneratedAssistantDonations` class (Objective-C name
+  `FlutterAssistantIntentsGeneratedDonations`) when the YAML declares custom
+  actions.
+
 ## [1.5.2] - 2026-12-02
 
 ### Changed

@@ -594,4 +594,174 @@ void main() {
       );
     });
   });
+
+  group('donateAction', () {
+    test('sends the action and parameters and returns the native answer',
+        () async {
+      messenger.setMockMethodCallHandler(channel, (call) async {
+        outgoingCalls.add(call);
+        return true;
+      });
+
+      final donated = await AssistantIntents.instance.donateAction(
+        'order_coffee',
+        parameters: const {'size': 'large', 'shots': 2},
+      );
+
+      expect(donated, isTrue);
+      expect(outgoingCalls.single.method, 'donations.action');
+      expect(outgoingCalls.single.arguments, {
+        'action': 'order_coffee',
+        'parameters': {'size': 'large', 'shots': 2},
+      });
+    });
+
+    test('sends empty parameters by default', () async {
+      await AssistantIntents.instance.donateAction('clear_completed');
+
+      expect(outgoingCalls.single.arguments, {
+        'action': 'clear_completed',
+        'parameters': <String, Object?>{},
+      });
+    });
+
+    test('answers false when native has nothing bound to the action', () async {
+      final donated =
+          await AssistantIntents.instance.donateAction('clear_completed');
+
+      expect(donated, isFalse);
+    });
+
+    test('answers false when no platform implementation exists', () async {
+      messenger.setMockMethodCallHandler(channel, null);
+
+      final donated =
+          await AssistantIntents.instance.donateAction('clear_completed');
+
+      expect(donated, isFalse);
+    });
+
+    test('rejects a blank action before calling native', () async {
+      await expectLater(
+        AssistantIntents.instance.donateAction('  '),
+        throwsArgumentError,
+      );
+
+      expect(outgoingCalls, isEmpty);
+    });
+
+    test('wraps native failures in PlatformShortcutException', () async {
+      messenger.setMockMethodCallHandler(channel, (call) async {
+        throw PlatformException(code: 'donation_failed', message: 'nope');
+      });
+
+      await expectLater(
+        AssistantIntents.instance.donateAction('order_coffee'),
+        throwsA(
+          isA<PlatformShortcutException>()
+              .having((e) => e.code, 'code', 'donation_failed')
+              .having((e) => e.message, 'message', 'nope'),
+        ),
+      );
+    });
+  });
+
+  group('pinned Android shortcuts', () {
+    const coffee = AndroidCustomShortcut(
+      id: 'coffee',
+      action: 'order_coffee',
+      shortLabel: 'Coffee',
+      longLabel: 'Order a coffee',
+      icon: 'ic_shortcut_coffee',
+    );
+
+    void answerWith(Object? value) {
+      messenger.setMockMethodCallHandler(channel, (call) async {
+        outgoingCalls.add(call);
+        return value;
+      });
+    }
+
+    test('canRequestPinAndroidShortcut returns the native answer', () async {
+      answerWith(true);
+
+      final supported =
+          await AssistantIntents.instance.canRequestPinAndroidShortcut();
+
+      expect(supported, isTrue);
+      expect(outgoingCalls.single.method, 'shortcuts.isPinSupported');
+    });
+
+    test('requestPinAndroidShortcut sends the shortcut map', () async {
+      answerWith(true);
+
+      final accepted =
+          await AssistantIntents.instance.requestPinAndroidShortcut(coffee);
+
+      expect(accepted, isTrue);
+      expect(outgoingCalls.single.method, 'shortcuts.requestPin');
+      expect(outgoingCalls.single.arguments, coffee.toMap());
+    });
+
+    test('both answer false when native answers null or false', () async {
+      answerWith(null);
+      expect(
+        await AssistantIntents.instance.canRequestPinAndroidShortcut(),
+        isFalse,
+      );
+
+      answerWith(false);
+      expect(
+        await AssistantIntents.instance.requestPinAndroidShortcut(coffee),
+        isFalse,
+      );
+    });
+
+    test('both answer false when no platform implementation exists', () async {
+      messenger.setMockMethodCallHandler(channel, null);
+
+      expect(
+        await AssistantIntents.instance.canRequestPinAndroidShortcut(),
+        isFalse,
+      );
+      expect(
+        await AssistantIntents.instance.requestPinAndroidShortcut(coffee),
+        isFalse,
+      );
+    });
+
+    test('rejects blank ids, blank actions and the reserved prefix', () async {
+      for (final shortcut in const [
+        AndroidCustomShortcut(id: ' ', action: 'a', shortLabel: 'A'),
+        AndroidCustomShortcut(id: 'a', action: '', shortLabel: 'A'),
+        AndroidCustomShortcut(
+          id: 'flutter_assistant_intents.add_task',
+          action: 'a',
+          shortLabel: 'A',
+        ),
+      ]) {
+        await expectLater(
+          AssistantIntents.instance.requestPinAndroidShortcut(shortcut),
+          throwsArgumentError,
+          reason: shortcut.id,
+        );
+      }
+
+      expect(outgoingCalls, isEmpty);
+    });
+
+    test('wraps native failures in PlatformShortcutException', () async {
+      messenger.setMockMethodCallHandler(channel, (call) async {
+        throw PlatformException(code: 'pin_failed', message: 'nope');
+      });
+
+      await expectLater(
+        AssistantIntents.instance.requestPinAndroidShortcut(coffee),
+        throwsA(
+          isA<PlatformShortcutException>()
+              .having((e) => e.code, 'code', 'pin_failed'),
+        ),
+      );
+    });
+  });
 }

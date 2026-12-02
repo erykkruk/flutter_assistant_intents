@@ -44,6 +44,9 @@ class FlutterAssistantIntentsPlugin :
         private const val METHOD_DONATE_ADD_TASK = "donations.addTask"
         private const val METHOD_DONATE_COMPLETE_TASK = "donations.completeTask"
         private const val METHOD_DONATE_QUERY_TASKS = "donations.queryTasks"
+        private const val METHOD_DONATE_ACTION = "donations.action"
+        private const val METHOD_IS_PIN_SUPPORTED = "shortcuts.isPinSupported"
+        private const val METHOD_REQUEST_PIN = "shortcuts.requestPin"
         private const val FILTER_TODAY = "today"
         private const val METHOD_INTENT_ADD_TASK = "intent.addTask"
         private const val METHOD_INTENT_QUERY_TASKS = "intent.queryTasks"
@@ -108,7 +111,38 @@ class FlutterAssistantIntentsPlugin :
             // No launcher shortcut completes a task, so there is nothing to report.
             METHOD_DONATE_COMPLETE_TASK -> result.success(null)
 
+            METHOD_DONATE_ACTION -> withContext(result, "report_failed") { context ->
+                val action = call.argument<String>("action")
+                action != null && ShortcutsPublisher.reportActionUsed(context, action)
+            }
+
+            METHOD_IS_PIN_SUPPORTED -> withContext(result, "pin_failed") { context ->
+                ShortcutsPublisher.isPinSupported(context)
+            }
+
+            METHOD_REQUEST_PIN -> withContext(result, "pin_failed") { context ->
+                ShortcutsPublisher.requestPin(context, call.arguments as? Map<*, *>)
+            }
+
             else -> result.notImplemented()
+        }
+    }
+
+    /** Answers [result] with [body]'s value, or an error with [errorCode]. */
+    private fun withContext(
+        result: MethodChannel.Result,
+        errorCode: String,
+        body: (Context) -> Any?,
+    ) {
+        val context = applicationContext
+        if (context == null) {
+            result.error("no_context", "Plugin is not attached to a context", null)
+            return
+        }
+        try {
+            result.success(body(context))
+        } catch (e: Exception) {
+            result.error(errorCode, e.message, null)
         }
     }
 

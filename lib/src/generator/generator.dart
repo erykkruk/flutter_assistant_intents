@@ -264,6 +264,7 @@ String generateSwift(GeneratorConfig config) {
   final buffer = StringBuffer()
     ..writeln(_generatedHeader)
     ..writeln('import AppIntents')
+    ..writeln('import Foundation')
     ..writeln('import flutter_assistant_intents')
     ..writeln();
 
@@ -288,6 +289,7 @@ struct GeneratedAppIntentsPackage: AppIntentsPackage {
   }
 
   _writeShortcutsProvider(buffer, config);
+  _writeDonations(buffer, config.actions);
   return buffer.toString();
 }
 
@@ -295,7 +297,7 @@ void _writeCustomIntent(StringBuffer buffer, ActionSpec action) {
   buffer.writeln('''
 /// ${action.description}
 @available(iOS 16.0, *)
-struct ${action.swiftStructName}: AppIntent {
+struct ${action.swiftStructName}: AppIntent, AppIntentConfirming {
     static var title: LocalizedStringResource = ${_swiftString(action.title)}
     static var description = IntentDescription(${_swiftString(action.description)})
     static var openAppWhenRun: Bool = ${action.openAppWhenRun}
@@ -321,7 +323,7 @@ struct ${action.swiftStructName}: AppIntent {
   if (action.parameters.isEmpty) {
     buffer.writeln(
       '        let result = try await AssistantIntentBridge.shared'
-      '.performAction(id: ${_swiftString(action.id)})',
+      '.performAction(id: ${_swiftString(action.id)}, confirming: self)',
     );
   } else {
     buffer.writeln('        var parameters: [String: Any] = [:]');
@@ -341,7 +343,7 @@ struct ${action.swiftStructName}: AppIntent {
     buffer.writeln(
       '        let result = try await AssistantIntentBridge.shared'
       '.performAction(id: ${_swiftString(action.id)}, '
-      'parameters: parameters)',
+      'parameters: parameters, confirming: self)',
     );
   }
   buffer.writeln('''
@@ -380,6 +382,67 @@ struct GeneratedAppShortcuts: AppShortcutsProvider {
         '            systemImageName: ${_swiftString(action.systemImage)}',
       )
       ..writeln('        )');
+  }
+  buffer
+    ..writeln('    }')
+    ..writeln('}');
+}
+
+/// Name the plugin looks the donations class up by (Objective-C runtime),
+/// so `donateAction` works without any registration call in the host.
+const String _generatedDonationsObjcName =
+    'FlutterAssistantIntentsGeneratedDonations';
+
+/// Emits the class that registers a donation closure per custom intent,
+/// backing Dart `AssistantIntents.instance.donateAction`.
+void _writeDonations(StringBuffer buffer, List<ActionSpec> actions) {
+  if (actions.isEmpty) return;
+  if (!buffer.toString().endsWith('\n\n')) buffer.writeln();
+  buffer.writeln('''
+/// Lets `AssistantIntents.instance.donateAction` donate the generated
+/// intents. Found by the plugin through its Objective-C name.
+@objc($_generatedDonationsObjcName)
+final class GeneratedAssistantDonations: NSObject, AssistantGeneratedDonations {
+    static func registerDonations() {
+        guard #available(iOS 16.0, *) else { return }''');
+  for (final action in actions) {
+    final binding = action.parameters.isEmpty ? 'let' : 'var';
+    buffer
+      ..writeln(
+        '        AssistantIntentBridge.shared.registerDonation('
+        'forAction: ${_swiftString(action.id)}) '
+        '{ ${action.parameters.isEmpty ? '_' : 'parameters'} in',
+      )
+      ..writeln(
+        '            $binding intent = ${action.swiftStructName}()',
+      );
+    for (final parameter in action.parameters) {
+      final name = _camelCase(parameter.name);
+      final key = _swiftString(parameter.name);
+      final type = parameter.type.swiftType;
+      if (parameter.optional) {
+        buffer.writeln(
+          '            intent.$name = parameters[$key] as? $type',
+        );
+      } else {
+        buffer
+          ..writeln(
+            '            guard let $name = parameters[$key] as? $type else {',
+          )
+          ..writeln(
+            '                throw AssistantActionDonationError'
+            '.missingParameter($key)',
+          )
+          ..writeln('            }')
+          ..writeln('            intent.$name = $name');
+      }
+    }
+    buffer
+      ..writeln(
+        '            _ = try await IntentDonationManager.shared'
+        '.donate(intent: intent)',
+      )
+      ..writeln('        }');
   }
   buffer
     ..writeln('    }')
@@ -584,7 +647,7 @@ actions:
 const String _taskWrapperIntents = r'''
 /// Adds a task to the app's list (task-preset wrapper).
 @available(iOS 16.0, *)
-struct AddTaskHostIntent: AppIntent {
+struct AddTaskHostIntent: AppIntent, AppIntentConfirming {
     static var title: LocalizedStringResource = "Add Task"
     static var description = IntentDescription("Adds a new task to your list.")
     static var openAppWhenRun: Bool = false
@@ -600,7 +663,7 @@ struct AddTaskHostIntent: AppIntent {
 
     func perform() async throws -> some IntentResult & ProvidesDialog {
         let result = try await AssistantIntentBridge.shared.performAddTask(
-            title: taskTitle, dueDate: dueDate, notes: notes
+            title: taskTitle, dueDate: dueDate, notes: notes, confirming: self
         )
         return .result(dialog: IntentDialog(stringLiteral:
             result.message ?? (result.success ? "Done. Task added." : "Sorry, the task could not be added.")
@@ -610,7 +673,7 @@ struct AddTaskHostIntent: AppIntent {
 
 /// Marks a task as completed (task-preset wrapper).
 @available(iOS 16.0, *)
-struct CompleteTaskHostIntent: AppIntent {
+struct CompleteTaskHostIntent: AppIntent, AppIntentConfirming {
     static var title: LocalizedStringResource = "Complete Task"
     static var description = IntentDescription("Marks a task from your list as done.")
     static var openAppWhenRun: Bool = false
@@ -619,7 +682,9 @@ struct CompleteTaskHostIntent: AppIntent {
     var taskTitle: String
 
     func perform() async throws -> some IntentResult & ProvidesDialog {
-        let result = try await AssistantIntentBridge.shared.performCompleteTask(title: taskTitle)
+        let result = try await AssistantIntentBridge.shared.performCompleteTask(
+            title: taskTitle, confirming: self
+        )
         return .result(dialog: IntentDialog(stringLiteral:
             result.message ?? (result.success ? "Done. Task completed." : "Sorry, I could not find that task.")
         ))

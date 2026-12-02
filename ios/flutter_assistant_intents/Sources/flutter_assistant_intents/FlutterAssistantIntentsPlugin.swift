@@ -74,8 +74,41 @@ public class FlutterAssistantIntentsPlugin: NSObject, FlutterPlugin {
             // Android-only concept; host-declared iOS intents donate from Swift.
             result(nil)
 
+        case "donations.action":
+            donateAction(call, result: result)
+
+        case "shortcuts.isPinSupported", "shortcuts.requestPin":
+            // iOS has no app-initiated home screen shortcuts.
+            result(false)
+
         default:
             result(FlutterMethodNotImplemented)
+        }
+    }
+
+    private func donateAction(_ call: FlutterMethodCall, result: @escaping FlutterResult) {
+        let arguments = call.arguments as? [String: Any] ?? [:]
+        guard let action = arguments["action"] as? String else {
+            result(false)
+            return
+        }
+        let parameters = arguments["parameters"] as? [String: Any] ?? [:]
+        Task {
+            do {
+                let donated = try await AssistantActionDonations.shared.donate(
+                    action: action,
+                    parameters: parameters
+                )
+                DispatchQueue.main.async { result(donated) }
+            } catch {
+                DispatchQueue.main.async {
+                    result(FlutterError(
+                        code: "donation_failed",
+                        message: error.localizedDescription,
+                        details: nil
+                    ))
+                }
+            }
         }
     }
 

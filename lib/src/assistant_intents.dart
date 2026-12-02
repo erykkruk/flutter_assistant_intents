@@ -55,6 +55,9 @@ class AssistantIntents {
   static const String _methodDonateAddTask = 'donations.addTask';
   static const String _methodDonateCompleteTask = 'donations.completeTask';
   static const String _methodDonateQueryTasks = 'donations.queryTasks';
+  static const String _methodDonateAction = 'donations.action';
+  static const String _methodIsPinSupported = 'shortcuts.isPinSupported';
+  static const String _methodRequestPin = 'shortcuts.requestPin';
 
   static const String _reservedShortcutIdPrefix = 'flutter_assistant_intents.';
   static const String _logPrefix = '[flutter_assistant_intents] Warning: ';
@@ -303,6 +306,24 @@ class AssistantIntents {
     }
   }
 
+  /// Like [_invokeNativeSafely], for calls answering a bool. Platforms
+  /// without an implementation, and a null reply, answer false.
+  Future<bool> _invokeNativeBool(
+    String method, [
+    Map<String, Object?>? arguments,
+  ]) async {
+    try {
+      return await _channel.invokeMethod<bool>(method, arguments) ?? false;
+    } on MissingPluginException {
+      return false;
+    } on PlatformException catch (e) {
+      throw PlatformShortcutException(
+        e.message ?? 'Native call $method failed',
+        code: e.code,
+      );
+    }
+  }
+
   Future<void> _invokeNativeSafely(
     String method, [
     Map<String, Object?>? arguments,
@@ -327,6 +348,89 @@ class AssistantIntents {
         library: 'flutter_assistant_intents',
         context: ErrorDescription('while handling an assistant intent'),
       ),
+    );
+  }
+}
+
+/// Donations for the generic action layer and Android pinned shortcuts.
+///
+/// Declared as an extension so that test doubles implementing
+/// [AssistantIntents] keep compiling.
+extension AssistantIntentsActions on AssistantIntents {
+  /// Tells the system the user just did the app-defined [action] in the
+  /// app's own UI, so it can suggest it later. The generic-action
+  /// counterpart of [AssistantIntents.donateAddTask].
+  ///
+  /// - **iOS:** donates the `AppIntent` registered for [action] through
+  ///   `IntentDonationManager` (Siri Suggestions, Spotlight, Lock Screen),
+  ///   filled with [parameters]. Intents generated from
+  ///   `assistant_intents.yaml` register themselves; a hand-written intent
+  ///   registers once from Swift with
+  ///   `AssistantIntentBridge.shared.registerDonation(forAction:)`.
+  /// - **Android:** reports every plugin shortcut bound to [action]
+  ///   (dynamic or pinned [AndroidCustomShortcut]s) as used, which feeds
+  ///   launcher ranking and shortcut predictions. [parameters] are ignored.
+  ///
+  /// Resolves to whether anything was donated or reported: false when no
+  /// intent or shortcut is bound to [action], and on platforms without an
+  /// implementation. Parameter values must be method-channel-safe (String,
+  /// num, bool).
+  ///
+  /// Throws [ArgumentError] when [action] is blank, and
+  /// [PlatformShortcutException] when the native donation fails (on iOS,
+  /// e.g. when a required intent parameter is missing from [parameters]).
+  Future<bool> donateAction(
+    String action, {
+    Map<String, Object?> parameters = const <String, Object?>{},
+  }) async {
+    _checkNotBlank(action, 'action');
+    return _invokeNativeBool(
+      AssistantIntents._methodDonateAction,
+      <String, Object?>{'action': action, 'parameters': parameters},
+    );
+  }
+
+  /// Whether the launcher can pin a shortcut to the home screen on request.
+  ///
+  /// True on Android 8.0+ with a launcher that supports pinning; below
+  /// Android 8.0 only when the launcher accepts the legacy install request
+  /// and the app declares the
+  /// `com.android.launcher.permission.INSTALL_SHORTCUT` permission. Always
+  /// false on iOS, which has no app-initiated home screen shortcuts, and on
+  /// platforms without an implementation.
+  Future<bool> canRequestPinAndroidShortcut() =>
+      _invokeNativeBool(AssistantIntents._methodIsPinSupported);
+
+  /// Asks the launcher to pin [shortcut] to the home screen (Android).
+  ///
+  /// The system shows its own confirmation; tapping the pinned shortcut
+  /// later runs `onAction` with [AndroidCustomShortcut.action], exactly like
+  /// the dynamic shortcut. A shortcut with the same id that is also in
+  /// `customShortcuts` stays in sync with it: [AssistantIntents.updateShortcuts]
+  /// updates the pinned copy's labels, and removing it from the config does
+  /// not unpin it.
+  ///
+  /// Resolves to whether the launcher accepted the request (the user can
+  /// still decline the dialog), and to false wherever pinning is
+  /// unsupported (see [canRequestPinAndroidShortcut]), including iOS.
+  ///
+  /// Throws [ArgumentError] when the shortcut's `id` or `action` is blank or
+  /// the id uses the reserved `flutter_assistant_intents.` prefix, and
+  /// [PlatformShortcutException] when the native request fails.
+  Future<bool> requestPinAndroidShortcut(AndroidCustomShortcut shortcut) async {
+    _checkNotBlank(shortcut.id, 'shortcut.id');
+    _checkNotBlank(shortcut.action, 'shortcut.action');
+    if (shortcut.id.startsWith(AssistantIntents._reservedShortcutIdPrefix)) {
+      throw ArgumentError.value(
+        shortcut.id,
+        'shortcut.id',
+        'must not start with the reserved '
+            '"${AssistantIntents._reservedShortcutIdPrefix}" prefix',
+      );
+    }
+    return _invokeNativeBool(
+      AssistantIntents._methodRequestPin,
+      shortcut.toMap(),
     );
   }
 }
