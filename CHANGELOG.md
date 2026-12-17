@@ -5,6 +5,23 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.6.1] - 2026-12-10
+
+Fixes the Android build of apps that turn on AGP 9 built-in Kotlin. No Dart,
+Kotlin or Swift code changed, and minSdk, compileSdk and the Flutter and Dart
+constraints stay the same.
+
+### Fixed
+- Android: the plugin applies the Kotlin Gradle Plugin only when built-in
+  Kotlin is off (AGP 8, or AGP 9 with `android.builtInKotlin=false`). Apps on
+  AGP 9 with `android.builtInKotlin=true` no longer fail with "The
+  'org.jetbrains.kotlin.android' plugin is no longer required for Kotlin
+  support since AGP 9.0", and Flutter no longer warns that
+  flutter_assistant_intents applies KGP.
+- Android: `jvmTarget` 17 is set through `kotlin { compilerOptions }` when
+  the Kotlin extension provides it, and through `kotlinOptions` on older
+  Kotlin Gradle Plugin versions.
+
 ## [1.6.0] - 2026-12-02
 
 ### Added
